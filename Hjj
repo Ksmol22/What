@@ -1,0 +1,4 @@
+SELECT SERVERPROPERTY('Collation') AS Collation,
+       SERVERPROPERTY('InstanceName') AS Instancia,
+       SERVERPROPERTY('IsFullTextInstalled') AS FullText,
+       SERVERPROPERTY('IsIntegratedSecurityOnly') AS SoloWindows;
