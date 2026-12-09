@@ -2,3 +2,9 @@ SELECT SERVERPROPERTY('Collation') AS Collation,
        SERVERPROPERTY('InstanceName') AS Instancia,
        SERVERPROPERTY('IsFullTextInstalled') AS FullText,
        SERVERPROPERTY('IsIntegratedSecurityOnly') AS SoloWindows;
+
+
+SELECT DB_NAME(database_id) AS Base, type_desc, physical_name,
+       CAST(size * 8 / 1024 / 1024.0 AS DECIMAL(10,1)) AS GB
+FROM sys.master_files
+ORDER BY GB DESC;
