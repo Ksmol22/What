@@ -26,3 +26,17 @@ GROUP BY t.name ORDER BY GB DESC;
 
 -- 3. Desde cuándo está encendido el servicio
 SELECT sqlserver_start_time FROM sys.dm_os_sys_info;
+
+
+
+BACKUP DATABASE BancoSantanderBiz
+TO DISK = '\\NAS\SQL\BancoSantanderBiz_2022_seguridad.bak'
+WITH COPY_ONLY, COMPRESSION, STATS = 5;
+
+
+CREATE DATABASE PruebaNAS
+ON (NAME = PruebaNAS, FILENAME = '\\NAS\SQL\Data\PruebaNAS.mdf')
+LOG ON (NAME = PruebaNAS_log, FILENAME = 'F:\SQL2019\Log\PruebaNAS_log.ldf');
+DROP DATABASE PruebaNAS;
+
+
