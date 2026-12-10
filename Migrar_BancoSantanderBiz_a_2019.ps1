@@ -701,6 +701,14 @@ function Fase-Esquema {
     $oD = [int](Sql-Valor $csDestino 'SELECT COUNT(*) FROM sys.objects WHERE is_ms_shipped = 0')
     Escribir "Tablas: origen $tO / destino $tD.  Objetos: origen $oO / destino $oD"
 
+    $erroresSqlcmd = @(Get-Content $salida | Select-String -Pattern '^Sqlcmd: Error')
+    foreach ($e in ($erroresSqlcmd | Select-Object -First 5)) { Escribir "   $($e.Line)" 'Red' }
+    $kb = [int]((Get-Item $limpio).Length / 1KB)
+    Escribir "Tamano del script ejecutado: $kb KB"
+    if ($tD -lt $tO) {
+        throw "El esquema no se creo completo (tablas en destino: $tD de $tO). Revisa que Generate Scripts haya terminado en Success, el tamano de $ArchivoEsquema y el archivo $salida. Despues vuelve a ejecutar -Fase Esquema."
+    }
+
     if ($errores.Count -gt 0) {
         Escribir "El script del esquema dio $($errores.Count) errores. Detalle completo en $salida" 'Red'
         foreach ($e in ($errores | Select-Object -First 15)) { Escribir ('   ' + $e.Line + ' ' + ($e.Context.PostContext -join ' ')) 'Red' }
