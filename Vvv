@@ -26,6 +26,7 @@ WHERE database_id = DB_ID('BancoSantanderBiz');
 
 
 
+
 USE [BancoSantanderBiz];
 
 EXEC sp_spaceused;
@@ -67,3 +68,26 @@ WHERE s.is_user_process = 1
       OR s.program_name LIKE '%Bizagi%'
   )
 ORDER BY s.login_time DESC;
+
+
+SELECT
+    name AS Login,
+    type_desc AS Tipo,
+    is_disabled AS Deshabilitado,
+    default_database_name AS BaseDatosPredeterminada,
+    create_date,
+    modify_date
+FROM sys.server_principals
+WHERE name = 'USUARIO_IDENTIFICADO';
+
+
+USE [BancoSantanderBiz];
+
+SELECT
+    USER_NAME(rm.role_principal_id) AS Rol,
+    USER_NAME(rm.member_principal_id) AS Usuario
+FROM sys.database_role_members rm
+WHERE USER_NAME(rm.member_principal_id) = 'USUARIO_IDENTIFICADO';
+
+
+
