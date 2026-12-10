@@ -1,0 +1,13 @@
+SELECT 'CREATE LOGIN [usrprocbizagi] WITH PASSWORD = '
+     + CONVERT(varchar(512), CAST(LOGINPROPERTY(name, 'PasswordHash') AS varbinary(256)), 1)
+     + ' HASHED, SID = ' + CONVERT(varchar(200), sid, 1)
+     + ', CHECK_POLICY = OFF, CHECK_EXPIRATION = OFF;'
+FROM sys.sql_logins WHERE name = 'usrprocbizagi';
+
+SELECT 'ALTER SERVER ROLE ' + QUOTENAME(r.name) + ' ADD MEMBER [usrprocbizagi];'
+FROM sys.server_role_members rm
+JOIN sys.server_principals r ON r.principal_id = rm.role_principal_id
+JOIN sys.server_principals m ON m.principal_id = rm.member_principal_id
+WHERE m.name = 'usrprocbizagi';
+
+SELECT SERVERPROPERTY('IsIntegratedSecurityOnly') AS solo_windows;
