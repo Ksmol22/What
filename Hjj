@@ -40,3 +40,8 @@ LOG ON (NAME = PruebaNAS_log, FILENAME = 'F:\SQL2019\Log\PruebaNAS_log.ldf');
 DROP DATABASE PruebaNAS;
 
 
+
+ALTER DATABASE BancoSantanderBiz SET READ_ONLY WITH ROLLBACK IMMEDIATE;
+powershell -ExecutionPolicy Bypass -File .\Migrar_BancoSantanderBiz_a_2019.ps1 -Fase Esquema
+
+
