@@ -27,7 +27,19 @@ GROUP BY t.name ORDER BY GB DESC;
 -- 3. Desde cuándo está encendido el servicio
 SELECT sqlserver_start_time FROM sys.dm_os_sys_info;
 
+USE BancoSantanderBiz;
+-- 1) Cuanto se ha copiado en total
+SELECT SUM(CAST(FILEPROPERTY(name, 'SpaceUsed') AS bigint)) * 8 / 1024 AS MB_copiados, GETDATE() AS hora
+FROM sys.database_files WHERE type = 0;
 
+-- 2) Las tablas mas grandes en la 2019 y cuanto llevan
+SELECT TOP 5 t.name, SUM(CASE WHEN ps.index_id IN (0,1) THEN ps.row_count END) AS filas,
+       SUM(ps.used_page_count) * 8 / 1024 AS MB
+FROM sys.dm_db_partition_stats ps JOIN sys.tables t ON t.object_id = ps.object_id
+GROUP BY t.name ORDER BY MB DESC;
+
+-- 3) Cuanto log esta usando
+DBCC SQLPERF(LOGSPACE);
 
 BACKUP DATABASE BancoSantanderBiz
 TO DISK = '\\NAS\SQL\BancoSantanderBiz_2022_seguridad.bak'
