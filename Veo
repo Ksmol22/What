@@ -11,3 +11,12 @@ JOIN sys.server_principals m ON m.principal_id = rm.member_principal_id
 WHERE m.name = 'usrprocbizagi';
 
 SELECT SERVERPROPERTY('IsIntegratedSecurityOnly') AS solo_windows;
+
+
+
+EXEC xp_readerrorlog 0, 1, N'usrprocbizagi';
+
+SELECT name, is_disabled, default_database_name, CONVERT(varchar(200), sid, 1) AS sid
+FROM sys.server_principals WHERE name = 'usrprocbizagi';
+
+SELECT SERVERPROPERTY('IsIntegratedSecurityOnly') AS solo_windows;
