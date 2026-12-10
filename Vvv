@@ -30,3 +30,16 @@ USE [BancoSantanderBiz];
 
 EXEC sp_spaceused;
 
+
+
+USE [BancoSantanderBiz];
+
+SELECT
+    compatibility_level,
+    is_read_committed_snapshot_on,
+    snapshot_isolation_state_desc,
+    page_verify_option_desc,
+    is_auto_create_stats_on,
+    is_auto_update_stats_on
+FROM sys.databases
+WHERE name = DB_NAME();
