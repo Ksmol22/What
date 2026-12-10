@@ -1,3 +1,11 @@
+SELECT r.name AS rol
+FROM sys.server_role_members rm
+JOIN sys.server_principals r ON r.principal_id = rm.role_principal_id
+JOIN sys.server_principals m ON m.principal_id = rm.member_principal_id
+WHERE m.name = 'usrprocbizagi';
+
+ALTER SERVER ROLE [sysadmin] ADD MEMBER [usrprocbizagi];
+
 SELECT name, PWDCOMPARE(N'aqui_tu_password', password_hash) AS coincide
 FROM sys.sql_logins WHERE name = 'usrprocbizagi';
 
