@@ -1,3 +1,5 @@
+powershell -ExecutionPolicy Bypass -File .\Acelerar_Tabla_Rangos.ps1
+
 USE BancoSantanderBiz;
 SELECT t.name, SUM(CASE WHEN ps.index_id IN (0,1) THEN ps.row_count END) AS filas,
        SUM(ps.used_page_count) * 8 / 1024 AS MB
