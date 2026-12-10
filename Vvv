@@ -93,3 +93,6 @@ WHERE USER_NAME(rm.member_principal_id) = 'USUARIO_IDENTIFICADO';
 RESTORE VERIFYONLY
 FROM DISK = '\\NAS\ruta\BancoSantanderBiz.bak'
 WITH CHECKSUM;
+
+
+powershell -ExecutionPolicy Bypass -File .\Migrar_BancoSantanderBiz_a_2019.ps1 -Fase Preparar
