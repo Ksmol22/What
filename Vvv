@@ -1,0 +1,32 @@
+SELECT
+    @@SERVERNAME AS Servidor,
+    @@VERSION AS VersionCompleta,
+    SERVERPROPERTY('ProductVersion') AS VersionProducto,
+    SERVERPROPERTY('ProductLevel') AS NivelProducto,
+    SERVERPROPERTY('Edition') AS Edicion;
+
+
+SELECT
+    name,
+    compatibility_level,
+    state_desc,
+    recovery_model_desc
+FROM sys.databases
+WHERE name = 'BancoSantanderBiz';
+
+
+SELECT
+    DB_NAME(database_id) AS BaseDatos,
+    name AS ArchivoLogico,
+    type_desc AS Tipo,
+    physical_name AS Ubicacion,
+    CAST(size * 8.0 / 1024 AS DECIMAL(18,2)) AS Tamano_MB
+FROM sys.master_files
+WHERE database_id = DB_ID('BancoSantanderBiz');
+
+
+
+USE [BancoSantanderBiz];
+
+EXEC sp_spaceused;
+
