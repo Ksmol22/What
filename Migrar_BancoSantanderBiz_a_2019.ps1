@@ -679,19 +679,43 @@ function Fase-Esquema {
     $limpio = Join-Path $RutaTrabajo '01_esquema_destino.sql'
     [System.IO.File]::WriteAllText($limpio, $texto, [System.Text.Encoding]::Unicode)
 
-    $sqlcmd = $null
-    $cmdInfo = Get-Command sqlcmd.exe -ErrorAction SilentlyContinue
-    if ($cmdInfo) { $sqlcmd = $cmdInfo.Path }
-    if (-not $sqlcmd) {
-        $sqlcmd = Get-ChildItem -Path 'C:\Program Files\Microsoft SQL Server\*\Tools\Binn\SQLCMD.EXE', 'C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\*\Tools\Binn\SQLCMD.EXE' -ErrorAction SilentlyContinue |
-                  Select-Object -First 1 -ExpandProperty FullName
-    }
-    if (-not $sqlcmd) { throw "No encuentro sqlcmd.exe. Ejecuta $limpio a mano en SSMS conectado a $Destino y despues sigue con -Fase Datos." }
-
+    # Se ejecuta con .NET (sin sqlcmd), separando por GO y en una sola conexion,
+    # igual que lo haria SSMS
     $salida = Join-Path $RutaTrabajo "esquema_salida_$Marca.txt"
-    Escribir "Ejecutando el esquema con sqlcmd. Salida en $salida"
-    & $sqlcmd -S $Destino -E -d $BaseDatos -i $limpio -o $salida -x -I
-    $errores = @(Get-Content $salida | Select-String -Pattern '^Msg \d+, Level (1[1-9]|2\d)' -Context 0, 1)
+    $lotes = @([regex]::Split($texto, '(?im)^[ \t]*GO[ \t]*\r?$') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    Escribir "Ejecutando el esquema: $($lotes.Count) lotes. Los errores quedan en $salida"
+    $erroresEsq = New-Object System.Collections.ArrayList
+    $cn = New-Object System.Data.SqlClient.SqlConnection $csDestino
+    $cn.Open()
+    $num = 0
+    try {
+        foreach ($lote in $lotes) {
+            $num++
+            $cmd = $cn.CreateCommand()
+            $cmd.CommandText = $lote
+            $cmd.CommandTimeout = 0
+            try { [void]$cmd.ExecuteNonQuery() }
+            catch {
+                $ex = $_.Exception
+                while ($ex.InnerException) { $ex = $ex.InnerException }
+                $inicio = (($lote.Trim() -split "`n" | Select-Object -First 3) -join ' ') -replace '\s+', ' '
+                if ($inicio.Length -gt 200) { $inicio = $inicio.Substring(0, 200) }
+                [void]$erroresEsq.Add("LOTE $num : $($ex.Message -replace '\s+', ' ')  ||  $inicio")
+                if ($cn.State -ne [System.Data.ConnectionState]::Open) {
+                    $cn.Dispose()
+                    $cn = New-Object System.Data.SqlClient.SqlConnection $csDestino
+                    $cn.Open()
+                }
+            }
+            if ($num % 100 -eq 0) {
+                Write-Progress -Activity 'Creando esquema' -Status "$num de $($lotes.Count) lotes" -PercentComplete ([int](100 * $num / $lotes.Count))
+            }
+        }
+    }
+    finally { $cn.Dispose() }
+    Write-Progress -Activity 'Creando esquema' -Completed
+    Set-Content -Path $salida -Value $erroresEsq
+
     # Si el origen estaba en solo lectura, el script lo copia; la base nueva debe quedar escribible
     Sql-Ejecutar $csDestinoMaster "ALTER DATABASE $(Q $BaseDatos) SET READ_WRITE WITH ROLLBACK IMMEDIATE"
 
@@ -701,18 +725,15 @@ function Fase-Esquema {
     $oD = [int](Sql-Valor $csDestino 'SELECT COUNT(*) FROM sys.objects WHERE is_ms_shipped = 0')
     Escribir "Tablas: origen $tO / destino $tD.  Objetos: origen $oO / destino $oD"
 
-    $erroresSqlcmd = @(Get-Content $salida | Select-String -Pattern '^Sqlcmd: Error')
-    foreach ($e in ($erroresSqlcmd | Select-Object -First 5)) { Escribir "   $($e.Line)" 'Red' }
-    $kb = [int]((Get-Item $limpio).Length / 1KB)
-    Escribir "Tamano del script ejecutado: $kb KB"
-    if ($tD -lt $tO) {
-        throw "El esquema no se creo completo (tablas en destino: $tD de $tO). Revisa que Generate Scripts haya terminado en Success, el tamano de $ArchivoEsquema y el archivo $salida. Despues vuelve a ejecutar -Fase Esquema."
+    if ($erroresEsq.Count -gt 0) {
+        Escribir "El script del esquema dio $($erroresEsq.Count) errores. Detalle completo en $salida" 'Red'
+        foreach ($e in ($erroresEsq | Select-Object -First 15)) { Escribir "   $e" 'Red' }
     }
-
-    if ($errores.Count -gt 0) {
-        Escribir "El script del esquema dio $($errores.Count) errores. Detalle completo en $salida" 'Red'
-        foreach ($e in ($errores | Select-Object -First 15)) { Escribir ('   ' + $e.Line + ' ' + ($e.Context.PostContext -join ' ')) 'Red' }
-        $resp = Read-Host 'Escribe SI para continuar de todas formas, o cualquier otra cosa para detener'
+    if ($tD -lt $tO) {
+        throw "El esquema no se creo completo (tablas en destino: $tD de $tO). Revisa los errores de arriba y el archivo $salida."
+    }
+    if ($erroresEsq.Count -gt 0) {
+        $resp = Read-Host 'Las tablas estan todas. Escribe SI para continuar de todas formas, o cualquier otra cosa para detener'
         if ($resp -ne 'SI') { throw 'Detenido por errores en el esquema.' }
     }
     else { Escribir 'Esquema creado sin errores.' 'Green' }
