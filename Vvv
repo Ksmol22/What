@@ -43,3 +43,27 @@ SELECT
     is_auto_update_stats_on
 FROM sys.databases
 WHERE name = DB_NAME();
+
+
+
+
+SELECT
+    s.session_id,
+    s.login_name AS LoginBizagi,
+    s.original_login_name AS LoginOriginal,
+    s.host_name AS ServidorAplicacion,
+    s.program_name AS Aplicacion,
+    s.status AS Estado,
+    DB_NAME(s.database_id) AS BaseDatos,
+    c.auth_scheme AS Autenticacion,
+    c.client_net_address AS IPCliente,
+    s.login_time AS FechaConexion
+FROM sys.dm_exec_sessions s
+LEFT JOIN sys.dm_exec_connections c
+    ON s.session_id = c.session_id
+WHERE s.is_user_process = 1
+  AND (
+      DB_NAME(s.database_id) = 'BancoSantanderBiz'
+      OR s.program_name LIKE '%Bizagi%'
+  )
+ORDER BY s.login_time DESC;
