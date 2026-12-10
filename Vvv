@@ -90,4 +90,6 @@ FROM sys.database_role_members rm
 WHERE USER_NAME(rm.member_principal_id) = 'USUARIO_IDENTIFICADO';
 
 
-
+RESTORE VERIFYONLY
+FROM DISK = '\\NAS\ruta\BancoSantanderBiz.bak'
+WITH CHECKSUM;
