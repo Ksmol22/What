@@ -1,3 +1,10 @@
+BACKUP DATABASE BancoSantanderBiz
+TO DISK = '\\10.10.10.243\Oracle_DataBase\SQL_Server\BancoSantanderBiz_2019_postmigracion.bak'
+WITH CHECKSUM, COMPRESSION, STATS = 5;
+
+
+
+
 SELECT r.session_id, DATEDIFF(MINUTE, r.start_time, GETDATE()) AS minutos, t.text
 FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t
 WHERE r.database_id = DB_ID('BancoSantanderBiz') AND r.session_id <> @@SPID;
