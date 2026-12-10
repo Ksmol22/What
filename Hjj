@@ -1,3 +1,8 @@
+SELECT r.session_id, DATEDIFF(MINUTE, r.start_time, GETDATE()) AS minutos, t.text
+FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t
+WHERE r.database_id = DB_ID('BancoSantanderBiz') AND r.session_id <> @@SPID;
+
+
 powershell -ExecutionPolicy Bypass -File .\Acelerar_Tabla_Rangos.ps1
 
 USE BancoSantanderBiz;
