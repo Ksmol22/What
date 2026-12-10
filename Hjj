@@ -1,3 +1,11 @@
+USE BancoSantanderBiz;
+SELECT t.name, SUM(CASE WHEN ps.index_id IN (0,1) THEN ps.row_count END) AS filas,
+       SUM(ps.used_page_count) * 8 / 1024 AS MB
+FROM sys.dm_db_partition_stats ps JOIN sys.tables t ON t.object_id = ps.object_id
+WHERE t.name IN ('M_GD_Documentos', 'ATTRIBCHARLOG', 'BAFILEUPLOG')
+GROUP BY t.name;
+
+
 SELECT SERVERPROPERTY('Collation') AS Collation,
        SERVERPROPERTY('InstanceName') AS Instancia,
        SERVERPROPERTY('IsFullTextInstalled') AS FullText,
