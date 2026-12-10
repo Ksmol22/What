@@ -1,3 +1,7 @@
+powershell -ExecutionPolicy Bypass -File .\Comparar_Codigo.ps1
+
+
+
 BACKUP DATABASE BancoSantanderBiz
 TO DISK = '\\10.10.10.243\Oracle_DataBase\SQL_Server\BancoSantanderBiz_2019_postmigracion.bak'
 WITH CHECKSUM, COMPRESSION, STATS = 5;
