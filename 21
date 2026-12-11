@@ -1,3 +1,9 @@
+SELECT name, state_desc, is_read_only, user_access_desc
+FROM sys.databases WHERE name = 'NOMBRE_BASE_ANTIGUA';
+
+SELECT MAX(idCase) AS ultimo_caso FROM [NOMBRE_BASE_ANTIGUA].dbo.WFCASE;
+
+
 USE BancoSantanderBiz;
 DECLARE @a bigint = (SELECT SUM(CAST(FILEPROPERTY(name,'SpaceUsed') AS bigint)) FROM sys.database_files WHERE type = 0);
 WAITFOR DELAY '00:05:00';
