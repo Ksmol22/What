@@ -1,3 +1,15 @@
+-- Memoria del servidor y de esta instancia
+SELECT total_physical_memory_kb/1024 AS ram_total_mb, available_physical_memory_kb/1024 AS ram_libre_mb
+FROM sys.dm_os_sys_memory;
+SELECT physical_memory_in_use_kb/1024 AS mb_en_uso_por_esta_instancia FROM sys.dm_os_process_memory;
+SELECT value_in_use AS max_server_memory_mb FROM sys.configurations WHERE name = 'max server memory (MB)';
+
+-- En que esta esperando la copia
+SELECT r.session_id, r.command, r.wait_type, r.wait_time, r.last_wait_type
+FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id
+WHERE s.program_name = 'Migracion2017';
+
+
 -- Archivelog y local undo (necesarios para clonar con las PDB abiertas)
 SELECT log_mode FROM v$database;
 SELECT property_value FROM database_properties
