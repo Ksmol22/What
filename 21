@@ -1,0 +1,49 @@
+-- Archivelog y local undo (necesarios para clonar con las PDB abiertas)
+SELECT log_mode FROM v$database;
+SELECT property_value FROM database_properties
+ WHERE property_name = 'LOCAL_UNDO_ENABLED';
+
+-- Rutas y tamaño de cada PDB
+SELECT p.name, d.file_name,
+       ROUND(d.bytes/1024/1024/1024,1) gb
+  FROM cdb_data_files d
+  JOIN v$pdbs p ON p.con_id = d.con_id
+ ORDER BY p.name;
+
+-- TDE
+SELECT con_id, status FROM v$encryption_wallet;
+
+
+CREATE USER c##clone IDENTIFIED BY "Clave_Segura1" CONTAINER=ALL;
+GRANT CREATE SESSION, CREATE PLUGGABLE DATABASE
+  TO c##clone CONTAINER=ALL;
+
+
+
+  -- Rutas donde estaban los datafiles (siguen en el controlfile)
+SELECT con_id, name FROM v$datafile ORDER BY con_id;
+SHOW PARAMETER db_create_file_dest
+SHOW PARAMETER global_names
+
+
+
+CREATE DATABASE LINK cert144
+  CONNECT TO c##clone IDENTIFIED BY "Clave_Segura1"
+  USING '180.26.147.104:1521/SERVICIO_CDB';
+
+SELECT name FROM v$pdbs@cert144;
+
+
+
+DROP PLUGGABLE DATABASE crm KEEP DATAFILES;
+
+CREATE PLUGGABLE DATABASE crm FROM crm@cert144
+  FILE_NAME_CONVERT = ('/ruta_origen/CRM/', '/ruta_destino/CRM/')
+  PARALLEL 4;
+
+ALTER PLUGGABLE DATABASE crm OPEN;
+ALTER PLUGGABLE DATABASE crm SAVE STATE;
+
+SELECT name, cause, type, message, status
+  FROM pdb_plug_in_violations
+ WHERE status <> 'RESOLVED';
