@@ -1,3 +1,25 @@
+DROP PLUGGABLE DATABASE onefccbatch INCLUDING DATAFILES;
+
+CREATE PLUGGABLE DATABASE onefccbatch
+  FROM onefccbatch@cert144 PARALLEL 4;
+
+
+ALTER PLUGGABLE DATABASE onefccbatch OPEN;
+ALTER PLUGGABLE DATABASE onefccbatch SAVE STATE;
+SHOW PDBS
+
+SELECT name, cause, message FROM pdb_plug_in_violations
+ WHERE name = 'ONEFCCBATCH' AND status <> 'RESOLVED';
+
+
+
+
+
+
+
+
+
+
 SET TIMING ON
 DROP PLUGGABLE DATABASE onefccbatch KEEP DATAFILES;
 CREATE PLUGGABLE DATABASE onefccbatch
