@@ -1,3 +1,15 @@
+SET TIMING ON
+DROP PLUGGABLE DATABASE onefccbatch KEEP DATAFILES;
+CREATE PLUGGABLE DATABASE onefccbatch
+  FROM onefccbatch@cert144 PARALLEL 4;
+ALTER PLUGGABLE DATABASE onefccbatch OPEN;
+ALTER PLUGGABLE DATABASE onefccbatch SAVE STATE;
+SHOW PDBS
+
+SELECT name, cause, message FROM pdb_plug_in_violations
+ WHERE status <> 'RESOLVED';
+
+
 SELECT r.con_id, r.file#, r.error, d.name
   FROM v$recover_file r
   JOIN v$datafile d ON d.file# = r.file#
