@@ -638,6 +638,11 @@ function Datos-Base([string]$db) {
     Titulo "FASE DATOS: $db"
     if (-not (Existe-BaseDestino $db)) { Escribir "La base $db no existe en el destino." 'Red'; return $false }
     Sql-Ejecutar $csDM "ALTER DATABASE $(Q $db) SET READ_WRITE WITH ROLLBACK IMMEDIATE; ALTER DATABASE $(Q $db) SET RECOVERY SIMPLE;"
+    # Sin estadisticas automaticas durante la carga: si se actualizan a mitad de un INSERT BULK
+    # en paralelo, SQL Server corta la carga con "schema change of the target table".
+    # La fase Finalizar las deja igual que en el origen y ejecuta sp_updatestats.
+    Sql-Ejecutar $csDM "ALTER DATABASE $(Q $db) SET AUTO_UPDATE_STATISTICS_ASYNC OFF; ALTER DATABASE $(Q $db) SET AUTO_UPDATE_STATISTICS OFF; ALTER DATABASE $(Q $db) SET AUTO_CREATE_STATISTICS OFF;"
+    Escribir "Estadisticas automaticas desactivadas en $db durante la carga (Finalizar las restaura)."
 
     $esp = Sql-Tabla $csO "SELECT s.name + '.' + t.name AS tabla FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE t.is_ms_shipped = 0 AND (t.temporal_type = 1 OR t.is_memory_optimized = 1 OR t.is_external = 1 OR t.is_filetable = 1)"
     foreach ($e in $esp.Rows) { Escribir "AVISO: $($e.tabla) es una tabla especial (temporal/memoria/externa/filetable) y no se copia." 'Yellow' }
@@ -718,7 +723,9 @@ WHERE i.object_id = OBJECT_ID($(Lit $obj)) AND i.index_id = 1
             }
         }
         if ($rangos) {
-            $esc = [string](Sql-Valor $csD "SELECT lock_escalation_desc FROM sys.tables WHERE object_id = OBJECT_ID($(Lit $obj))")
+            # El valor original se toma del ORIGEN (en el destino puede haber quedado DISABLE por una ejecucion cortada)
+            $esc = [string](Sql-Valor $csO "SELECT lock_escalation_desc FROM sys.tables WHERE object_id = OBJECT_ID($(Lit $obj))")
+            if (-not $esc) { $esc = 'TABLE' }
             Sql-Ejecutar $csD "ALTER TABLE $obj SET (LOCK_ESCALATION = DISABLE)"
             [void]$tablasRango.Add([pscustomobject]@{ Obj = $obj; Esc = $esc })
             Escribir ("{0}: {1:N0} MB, se copia en {2} rangos en paralelo" -f $k, $mb, $rangos.Count)
