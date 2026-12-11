@@ -1,5 +1,7 @@
 powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Datos -Origen "lpc:." -Destino ".\MSSQLSERVER17"
 
+powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Datos -Origen "lpc:." -Destino ".\MSSQLSERVER17"
+
 powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Esquema -Origen "lpc:." -Destino ".\MSSQLSERVER17"
 
 
