@@ -1,3 +1,12 @@
+USE BancoSantanderBiz;
+DECLARE @a bigint = (SELECT SUM(CAST(FILEPROPERTY(name,'SpaceUsed') AS bigint)) FROM sys.database_files WHERE type = 0);
+WAITFOR DELAY '00:05:00';
+DECLARE @b bigint = (SELECT SUM(CAST(FILEPROPERTY(name,'SpaceUsed') AS bigint)) FROM sys.database_files WHERE type = 0);
+SELECT (@b-@a)*8/1024 AS MB_en_5_min,
+       CAST((@b-@a)*8/1024.0/300 AS decimal(6,1)) AS MB_por_seg,
+       @b*8/1024 AS MB_total_copiado;
+
+
 -- Memoria del servidor y de esta instancia
 SELECT total_physical_memory_kb/1024 AS ram_total_mb, available_physical_memory_kb/1024 AS ram_libre_mb
 FROM sys.dm_os_sys_memory;
