@@ -1,3 +1,23 @@
+Select-String -Path D:\Migracion\migracion2017_*.log -Pattern "copiadas completas|incompletas|SE DETUVO" | Select-Object -Last 6
+
+USE BancoSantanderBiz;
+SELECT t.name AS tabla, SUM(p.rows) AS filas
+FROM sys.tables t
+JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0,1)
+WHERE t.name LIKE '%ENV%' OR t.name LIKE '%CATALOG%'
+GROUP BY t.name ORDER BY t.name;
+
+SELECT COUNT(*) AS tablas_con_datos, SUM(filas) AS total_filas
+FROM (SELECT t.object_id, SUM(p.rows) AS filas
+      FROM sys.tables t
+      JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0,1)
+      WHERE t.name NOT IN ('ATTRIBCHARLOG','BAFILEUPLOG','M_GD_Documentos')
+      GROUP BY t.object_id HAVING SUM(p.rows) > 0) x;
+
+
+
+
+
 SELECT
     @@SERVERNAME AS Servidor,
     @@VERSION AS VersionCompleta,
