@@ -1,3 +1,6 @@
+powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Esquema -Origen "lpc:." -Destino ".\MSSQLSERVER17"
+
+
 DROP PLUGGABLE DATABASE mdm INCLUDING DATAFILES;
 CREATE PLUGGABLE DATABASE mdm FROM mdm@cert144 PARALLEL 4;
 ALTER PLUGGABLE DATABASE mdm OPEN;
