@@ -1,4 +1,6 @@
 powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Datos -Origen "lpc:." -Destino ".\MSSQLSERVER17" -Diferir "dbo.M_GD_Documentos,dbo.BAFILEUPLOG,dbo.ATTRIBCHARLOG" -Paralelo 8
+powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Finalizar -Origen "lpc:." -Destino ".\MSSQLSERVER17" -BasesDatos "BancoSantanderBiz" -Diferir "dbo.M_GD_Documentos,dbo.BAFILEUPLOG,dbo.ATTRIBCHARLOG"
+powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Completar -Origen "lpc:." -Destino ".\MSSQLSERVER17" -BasesDatos "BancoSantanderBiz" -Diferir "dbo.M_GD_Documentos,dbo.BAFILEUPLOG,dbo.ATTRIBCHARLOG"
 
 powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Finalizar -Origen "lpc:." -Destino ".\MSSQLSERVER17" -Diferir "dbo.M_GD_Documentos,dbo.BAFILEUPLOG,dbo.ATTRIBCHARLOG"
 
