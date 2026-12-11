@@ -1,6 +1,22 @@
 powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Datos -Origen "lpc:." -Destino ".\MSSQLSERVER17" -Diferir "dbo.M_GD_Documentos,dbo.BAFILEUPLOG,dbo.ATTRIBCHARLOG" -Paralelo 8
 
 powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Finalizar -Origen "lpc:." -Destino ".\MSSQLSERVER17" -Diferir "dbo.M_GD_Documentos,dbo.BAFILEUPLOG,dbo.ATTRIBCHARLOG"
+
+USE BancoSantanderBiz;
+SELECT r.session_id, r.wait_type,
+       r.total_elapsed_time / 60000 AS minutos,
+       SUBSTRING(t.text, 1, 120) AS comando
+FROM sys.dm_exec_requests r
+JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id
+CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t
+WHERE s.program_name = 'Migracion2017';
+
+
+SELECT OBJECT_NAME(object_id) AS tabla, SUM(row_count) AS filas_copiadas
+FROM sys.dm_db_partition_stats
+WHERE index_id IN (0,1) AND OBJECT_NAME(object_id) IN ('Tabla1','Tabla2')
+GROUP BY object_id;
+
 Select-String -Path D:\Migracion\migracion2017_*.log -Pattern "copiadas completas|incompletas|SE DETUVO" | Select-Object -Last 6
 
 USE BancoSantanderBiz;
