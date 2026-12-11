@@ -50,6 +50,13 @@
 
    powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Todo
 
+ MODO RAPIDO (la app vuelve antes y las tablas gigantes se terminan despues):
+   -Fase Datos     -Diferir "dbo.ATTRIBCHARLOG,dbo.BAFILEUPLOG"
+   -Fase Finalizar -Diferir "dbo.ATTRIBCHARLOG,dbo.BAFILEUPLOG"
+   (conectar Bizagi a la 2017)
+   -Fase Completar -Diferir "dbo.ATTRIBCHARLOG,dbo.BAFILEUPLOG"   <- con la app funcionando
+   Con la app conectada a la 2017 NUNCA volver a ejecutar -Fase Datos (vacia tablas).
+
  Fases (en orden): Preparar, Esquema, Datos, Finalizar, Jobs, Validar.
  Si una falla, corrige y ejecuta desde esa fase con -Fase <nombre>.
  Para limitar a ciertas bases:  -BasesDatos "BancoSantanderBiz,OtraBase"
@@ -59,8 +66,12 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet('Preparar','Esquema','Datos','Finalizar','Jobs','Validar','Todo')]
+    [ValidateSet('Preparar','Esquema','Datos','Finalizar','Jobs','Validar','Completar','Todo')]
     [string]$Fase = 'Todo',
+    # Tablas grandes que se dejan para despues (fase Completar), separadas por coma:
+    #   -Diferir "dbo.ATTRIBCHARLOG,dbo.BAFILEUPLOG,dbo.M_GD_Documentos"
+    # Datos y Finalizar no las tocan; Completar las termina sin borrar lo que escriba la app.
+    [string]$Diferir = '',
     # lpc: = memoria compartida; dentro del servidor siempre llega a la instancia por defecto (2022)
     [string]$Origen = 'lpc:BSNCP52DB',
     [string]$Destino = 'BSNCP52DB\MSSQLSERVER17',
@@ -75,6 +86,8 @@ param(
     [int]$UmbralRangosMB = 15000,
     [int]$RangosPorTabla = 16,
     [switch]$ConteoExacto,
+    # Solo para -Fase Completar: Bizagi esta detenido, se pueden rehacer rangos de tablas sin identity
+    [switch]$AppDetenida,
     [switch]$SinConfirmar
 )
 
@@ -145,6 +158,28 @@ function Sql-Lote([string]$Cadena, [string[]]$Sentencias, [int]$Tamano = 200) {
         }
     }
     return $errores
+}
+$script:Diferidas = New-Object 'System.Collections.Generic.List[string]'
+foreach ($x in ($Diferir -split '[,;]')) {
+    $x = $x.Trim().Replace('[', '').Replace(']', '')
+    if (-not $x) { continue }
+    if ($x -notmatch '\.') { $x = "dbo.$x" }
+    [void]$script:Diferidas.Add($x)
+}
+function Es-Diferida([string]$Clave) {
+    foreach ($d in $script:Diferidas) { if ($d -ieq $Clave) { return $true } }
+    return $false
+}
+# Corta conexiones que hayan quedado vivas de una ejecucion anterior del script (Ctrl+C)
+function Cortar-Sesiones-Previas {
+    $n = Sql-Valor $csDM @"
+DECLARE @s nvarchar(max) = N'', @n int = 0;
+SELECT @s += N'KILL ' + CAST(session_id AS nvarchar(10)) + N'; ', @n += 1
+FROM sys.dm_exec_sessions WHERE program_name = N'Migracion2017' AND session_id <> @@SPID;
+EXEC (@s);
+SELECT @n;
+"@
+    if ([int]$n -gt 0) { Escribir "Se cortaron $n conexiones de una ejecucion anterior del script." 'Yellow'; Start-Sleep -Seconds 5 }
 }
 function Nz($Valor) { if ($Valor -is [DBNull]) { return $null } return $Valor }
 function Q([string]$Nombre) { '[' + $Nombre.Replace(']', ']]') + ']' }
@@ -637,6 +672,9 @@ function Datos-Base([string]$db) {
     $csO = Cs $Origen $db; $csD = Cs $Destino $db
     Titulo "FASE DATOS: $db"
     if (-not (Existe-BaseDestino $db)) { Escribir "La base $db no existe en el destino." 'Red'; return $false }
+    # Seguridad: la fase Datos vacia tablas incompletas; nunca con una aplicacion ya conectada a la 2017
+    $apps = [int](Sql-Valor $csDM "SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE database_id = DB_ID($(Lit $db)) AND is_user_process = 1 AND session_id <> @@SPID AND ISNULL(program_name, N'') <> N'Migracion2017' AND ISNULL(program_name, N'') NOT LIKE N'Microsoft SQL Server Management Studio%'")
+    if ($apps -gt 0) { throw "Hay $apps conexiones de aplicaciones a $db en la 2017. Si Bizagi ya usa esta base, NO ejecutes -Fase Datos: usa -Fase Completar." }
     Sql-Ejecutar $csDM "ALTER DATABASE $(Q $db) SET READ_WRITE WITH ROLLBACK IMMEDIATE; ALTER DATABASE $(Q $db) SET RECOVERY SIMPLE;"
     # Sin estadisticas automaticas durante la carga: si se actualizan a mitad de un INSERT BULK
     # en paralelo, SQL Server corta la carga con "schema change of the target table".
@@ -686,6 +724,7 @@ WHERE i.type = 2 AND i.is_disabled = 0 AND i.is_unique = 0 AND i.is_primary_key 
     foreach ($t in $tablasO.Rows) {
         $k = "$($t.esquema).$($t.tabla)"
         if (-not $colsD.ContainsKey($k)) { Escribir "ERROR: la tabla $k no existe en el destino." 'Red'; $faltantes++; continue }
+        if (Es-Diferida $k) { Escribir ("{0}: {1:N0} MB, se deja para la fase Completar (no se toca)." -f $k, [int64]$t.mb) 'Yellow'; continue }
         $fo = [int64]$t.filas
         $fd = if ($filasD.ContainsKey($k)) { $filasD[$k] } else { [int64]0 }
         if ($fo -eq $fd) { $saltadas++; continue }
@@ -759,6 +798,7 @@ WHERE i.object_id = OBJECT_ID($(Lit $obj)) AND i.index_id = 1
     $malas = New-Object System.Collections.ArrayList
     foreach ($t in $tablasO.Rows) {
         $k = "$($t.esquema).$($t.tabla)"
+        if (Es-Diferida $k) { continue }
         $fd = if ($filasD2.ContainsKey($k)) { $filasD2[$k] } else { [int64]-1 }
         if ($fd -ne [int64]$t.filas) { [void]$malas.Add("$k : origen $($t.filas) / destino $fd") }
     }
@@ -768,12 +808,14 @@ WHERE i.object_id = OBJECT_ID($(Lit $obj)) AND i.index_id = 1
         Escribir "$db : $($malas.Count) tablas incompletas (lista en $arch). Vuelve a ejecutar -Fase Datos: solo repite esas." 'Red'
         return $false
     }
-    Escribir "$db : todas las tablas copiadas completas." 'Green'
+    if ($script:Diferidas.Count -gt 0) { Escribir "$db : todas las tablas copiadas completas, menos las diferidas ($($script:Diferidas -join ', ')), que se terminan con -Fase Completar." 'Green' }
+    else { Escribir "$db : todas las tablas copiadas completas." 'Green' }
     return $true
 }
 
 function Fase-Datos {
     Verificar-Instancias
+    Cortar-Sesiones-Previas
     $script:DatosOk = $true
     foreach ($db in $Bases) {
         $ok = Datos-Base $db
@@ -784,40 +826,73 @@ function Fase-Datos {
 # ------------------------------------------------------------------------------
 # FASE FINALIZAR
 # ------------------------------------------------------------------------------
-function Finalizar-Base([string]$db) {
-    $csO = Cs $Origen $db; $csD = Cs $Destino $db; $bd = Q $db
-    Titulo "FASE FINALIZAR: $db"
-    if (-not (Existe-BaseDestino $db)) { Escribir "La base $db no existe en el destino." 'Red'; return }
-
-    $sqlIdx = "SELECT s.name + '.' + t.name + '.' + i.name AS clave, QUOTENAME(s.name) + '.' + QUOTENAME(t.name) AS obj, QUOTENAME(i.name) AS idx, i.is_disabled FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE i.type > 0 AND t.is_ms_shipped = 0 AND i.name IS NOT NULL"
+# Reconstruye los indices desactivados de las tablas que acepta $Incluir (recibe "esquema.tabla").
+# $EnLinea: con la app funcionando se usa ONLINE = ON (Enterprise); si no se puede, no se bloquea la tabla:
+# el comando queda anotado para hacerlo fuera de horario.
+function Reconstruir-Indices([string]$csO, [string]$csD, [scriptblock]$Incluir, [string]$db, [switch]$EnLinea) {
+    $sqlIdx = "SELECT s.name + '.' + t.name AS tk, s.name + '.' + t.name + '.' + i.name AS clave, QUOTENAME(s.name) + '.' + QUOTENAME(t.name) AS obj, QUOTENAME(i.name) AS idx, i.is_disabled FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE i.type > 0 AND t.is_ms_shipped = 0 AND i.name IS NOT NULL"
     $desO = @{}
     foreach ($i in (Sql-Tabla $csO $sqlIdx).Rows) { if ([bool]$i.is_disabled) { $desO[[string]$i.clave] = $true } }
     $tareas = New-Object System.Collections.ArrayList; $aDes = New-Object System.Collections.ArrayList
     foreach ($i in (Sql-Tabla $csD $sqlIdx).Rows) {
+        if (-not (& $Incluir ([string]$i.tk))) { continue }
         $od = $desO.ContainsKey([string]$i.clave)
-        if ([bool]$i.is_disabled -and -not $od) { [void]$tareas.Add(@($csD, "ALTER INDEX $($i.idx) ON $($i.obj) REBUILD", "indice $($i.clave)")) }
+        if ([bool]$i.is_disabled -and -not $od) {
+            $sql = "ALTER INDEX $($i.idx) ON $($i.obj) REBUILD"
+            if ($EnLinea) { $sql += ' WITH (ONLINE = ON)' }
+            [void]$tareas.Add(@($csD, $sql, "indice $($i.clave)"))
+        }
         elseif (-not [bool]$i.is_disabled -and $od) { [void]$aDes.Add("ALTER INDEX $($i.idx) ON $($i.obj) DISABLE") }
     }
     Escribir "Reconstruyendo $($tareas.Count) indices..."
-    $r1 = Invoke-EnParalelo -Bloque $BloqueSql -Tareas $tareas.ToArray() -Hilos $Paralelo -Titulo "Indices $db"
+    $res = Invoke-EnParalelo -Bloque $BloqueSql -Tareas $tareas.ToArray() -Hilos $Paralelo -Titulo "Indices $db"
     if ($aDes.Count -gt 0) { [void](Sql-Lote $csD $aDes.ToArray()) }
+    return ,$res
+}
 
-    $sqlCons = "SELECT s.name AS esquema, OBJECT_NAME(c.parent_object_id) AS tabla, c.name, c.is_disabled, c.is_not_trusted FROM (SELECT name, parent_object_id, schema_id, is_disabled, is_not_trusted FROM sys.foreign_keys UNION ALL SELECT name, parent_object_id, schema_id, is_disabled, is_not_trusted FROM sys.check_constraints) c JOIN sys.schemas s ON s.schema_id = c.schema_id"
+# Deja las FKs/checks como en el origen. $Incluir recibe (tabla, tabla referenciada).
+# $SinValidar: las activa sin revisar los datos existentes (no bloquea la tabla con la app en uso);
+# la validacion completa queda en un archivo para hacerla fuera de horario.
+function Reactivar-Restricciones([string]$csO, [string]$csD, [scriptblock]$Incluir, [string]$db, [switch]$SinValidar) {
+    $sqlCons = "SELECT s.name AS esquema, OBJECT_NAME(c.parent_object_id) AS tabla, c.ref, c.name, c.is_disabled, c.is_not_trusted FROM (SELECT name, parent_object_id, schema_id, is_disabled, is_not_trusted, OBJECT_SCHEMA_NAME(referenced_object_id) + '.' + OBJECT_NAME(referenced_object_id) AS ref FROM sys.foreign_keys UNION ALL SELECT name, parent_object_id, schema_id, is_disabled, is_not_trusted, '' AS ref FROM sys.check_constraints) c JOIN sys.schemas s ON s.schema_id = c.schema_id"
     $consO = @{}
     foreach ($c in (Sql-Tabla $csO $sqlCons).Rows) { $consO["$($c.esquema).$($c.tabla).$($c.name)"] = @{ Dis = [bool]$c.is_disabled; NoConf = [bool]$c.is_not_trusted } }
-    $tareas = New-Object System.Collections.ArrayList
+    $tareas = New-Object System.Collections.ArrayList; $despues = New-Object System.Collections.ArrayList
     foreach ($c in (Sql-Tabla $csD $sqlCons).Rows) {
+        if (-not (& $Incluir "$($c.esquema).$($c.tabla)" ([string](Nz $c.ref)))) { continue }
         $k = "$($c.esquema).$($c.tabla).$($c.name)"; $obj = (Q $c.esquema) + '.' + (Q $c.tabla)
         $dis = $false; $noConf = $false
         if ($consO.ContainsKey($k)) { $dis = $consO[$k].Dis; $noConf = $consO[$k].NoConf }
         $sql = $null
         if ($dis) { if (-not [bool]$c.is_disabled) { $sql = "ALTER TABLE $obj NOCHECK CONSTRAINT $(Q $c.name)" } }
         elseif ($noConf) { if ([bool]$c.is_disabled) { $sql = "ALTER TABLE $obj WITH NOCHECK CHECK CONSTRAINT $(Q $c.name)" } }
-        else { if ([bool]$c.is_disabled -or [bool]$c.is_not_trusted) { $sql = "ALTER TABLE $obj WITH CHECK CHECK CONSTRAINT $(Q $c.name)" } }
+        elseif ([bool]$c.is_disabled -or [bool]$c.is_not_trusted) {
+            if ($SinValidar) {
+                if ([bool]$c.is_disabled) { $sql = "ALTER TABLE $obj WITH NOCHECK CHECK CONSTRAINT $(Q $c.name)" }
+                [void]$despues.Add("ALTER TABLE $obj WITH CHECK CHECK CONSTRAINT $(Q $c.name);")
+            }
+            else { $sql = "ALTER TABLE $obj WITH CHECK CHECK CONSTRAINT $(Q $c.name)" }
+        }
         if ($sql) { [void]$tareas.Add(@($csD, $sql, "restriccion $k")) }
     }
-    Escribir "Verificando y reactivando $($tareas.Count) FKs/checks..."
-    $r2 = Invoke-EnParalelo -Bloque $BloqueSql -Tareas $tareas.ToArray() -Hilos $Paralelo -Titulo "Restricciones $db"
+    Escribir "Reactivando $($tareas.Count) FKs/checks..."
+    $res = Invoke-EnParalelo -Bloque $BloqueSql -Tareas $tareas.ToArray() -Hilos $Paralelo -Titulo "Restricciones $db"
+    if ($despues.Count -gt 0) {
+        $arch = Join-Path $RutaTrabajo ("validar_restricciones_fuera_de_horario_{0}_{1}.sql" -f $db, $Marca)
+        Set-Content -Path $arch -Value (@("USE $(Q $db);", 'GO') + $despues.ToArray())
+        Escribir "$($despues.Count) FKs/checks quedaron activas sin revisar los datos antiguos. Para revisarlas fuera de horario: $arch" 'Yellow'
+    }
+    return ,$res
+}
+
+function Finalizar-Base([string]$db) {
+    $csO = Cs $Origen $db; $csD = Cs $Destino $db; $bd = Q $db
+    Titulo "FASE FINALIZAR: $db"
+    if (-not (Existe-BaseDestino $db)) { Escribir "La base $db no existe en el destino." 'Red'; return }
+    if ($script:Diferidas.Count -gt 0) { Escribir "Tablas diferidas (sus indices y FKs se terminan en -Fase Completar): $($script:Diferidas -join ', ')" 'Yellow' }
+
+    $r1 = Reconstruir-Indices $csO $csD { param($t) -not (Es-Diferida $t) } $db
+    $r2 = Reactivar-Restricciones $csO $csD { param($t, $ref) -not (Es-Diferida $t) -and -not (Es-Diferida $ref) } $db
 
     $sqlTrg = "SELECT ISNULL(OBJECT_SCHEMA_NAME(tr.parent_id), '') AS esquema, ISNULL(OBJECT_NAME(tr.parent_id), '') AS tabla, tr.name, tr.parent_class, tr.is_disabled FROM sys.triggers tr WHERE tr.is_ms_shipped = 0"
     $trgO = @{}
@@ -895,6 +970,223 @@ function Fase-Finalizar {
     Verificar-Instancias
     foreach ($db in $Bases) { Finalizar-Base $db }
     Escribir 'IMPORTANTE: haz un BACKUP FULL de cada base en la 2017.' 'Yellow'
+}
+
+# ------------------------------------------------------------------------------
+# FASE COMPLETAR (tablas diferidas; se puede correr con Bizagi funcionando)
+# ------------------------------------------------------------------------------
+# Cada rango de la clave: si ya coincide con el origen no se toca; si quedo a medias y lo copiado
+# es un tramo inicial exacto, continua desde ahi; si no, borra solo las filas antiguas de ese rango
+# y lo copia de nuevo. Las filas nuevas que escriba la app no se tocan nunca.
+$BloqueCompletar = {
+    param($Item, $CadenaOrigen, $CadenaDestino, $Lote)
+    $r = [ordered]@{ Etiqueta = $Item.Etiqueta; Ok = $false; Error = $null; Detalle = '' }
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    function V([string]$Cad, [string]$Sql) {
+        $cn = New-Object System.Data.SqlClient.SqlConnection $Cad
+        try { $cn.Open(); $c = $cn.CreateCommand(); $c.CommandTimeout = 0; $c.CommandText = $Sql; $x = $c.ExecuteScalar(); if ($x -is [DBNull]) { return $null }; return $x }
+        finally { $cn.Dispose() }
+    }
+    function E([string]$Cad, [string]$Sql) {
+        $cn = New-Object System.Data.SqlClient.SqlConnection $Cad
+        try { $cn.Open(); $c = $cn.CreateCommand(); $c.CommandTimeout = 0; $c.CommandText = $Sql; [void]$c.ExecuteNonQuery() }
+        finally { $cn.Dispose() }
+    }
+    $obj = '[' + $Item.Esquema.Replace(']', ']]') + '].[' + $Item.Tabla.Replace(']', ']]') + ']'
+    $cols = ($Item.Columnas | ForEach-Object { '[' + $_.Replace(']', ']]') + ']' }) -join ', '
+    $kc = '[' + $Item.Col.Replace(']', ']]') + ']'
+    if ($Item.EsNulo) { $rango = "$kc IS NULL" } else { $rango = "$kc >= $($Item.Lo) AND $kc < $($Item.Hi)" }
+    $fa = $Item.FiltroApp
+    $accion = ''
+    for ($intento = 1; $intento -le 4; $intento++) {
+        try {
+            $nO = [int64](V $CadenaOrigen "SELECT COUNT_BIG(*) FROM $obj WHERE $rango")
+            $nD = [int64](V $CadenaDestino "SELECT COUNT_BIG(*) FROM $obj WHERE $rango$fa")
+            if ($nO -eq $nD) {
+                $r.Ok = $true; $r.Error = $null
+                if (-not $accion) { $accion = 'ya estaba completo' }
+                $r.Detalle = '{0} ({1:N0} filas, {2:N0} s)' -f $accion, $nO, $sw.Elapsed.TotalSeconds
+                break
+            }
+            if ($intento -eq 4) { $r.Error = "origen $nO / destino $nD filas despues de 3 intentos"; break }
+            if ($nD -gt 0 -and -not $Item.Seguro) { $r.Error = "el rango tiene filas a medias y la tabla no tiene identity: deten Bizagi y ejecuta -Fase Completar con -AppDetenida"; break }
+            $desde = $null
+            if ($nD -gt 0 -and -not $Item.EsNulo) {
+                $k = [string](V $CadenaDestino "SELECT CONVERT(varchar(60), CAST(MAX($kc) AS decimal(38,0))) FROM $obj WHERE $rango$fa")
+                $pO = [int64](V $CadenaOrigen "SELECT COUNT_BIG(*) FROM $obj WHERE $kc >= $($Item.Lo) AND $kc < $k")
+                $pD = [int64](V $CadenaDestino "SELECT COUNT_BIG(*) FROM $obj WHERE $kc >= $($Item.Lo) AND $kc < $k$fa")
+                if ($pO -eq $pD) { $desde = $k }
+            }
+            if ($desde) {
+                E $CadenaDestino "WHILE 1 = 1 BEGIN DELETE TOP (50000) FROM $obj WHERE $kc = $desde$fa; IF @@ROWCOUNT = 0 BREAK; END"
+                $where = "$kc >= $desde AND $kc < $($Item.Hi)"
+                $accion = "continuado desde $desde"
+            }
+            else {
+                if ($nD -gt 0) { E $CadenaDestino "WHILE 1 = 1 BEGIN DELETE TOP (50000) FROM $obj WHERE $rango$fa; IF @@ROWCOUNT = 0 BREAK; END" }
+                $where = $rango
+                $accion = 'copiado completo'
+            }
+            $src = New-Object System.Data.SqlClient.SqlConnection $CadenaOrigen
+            $bc = $null; $lector = $null
+            try {
+                $src.Open()
+                $cmd = $src.CreateCommand(); $cmd.CommandTimeout = 0
+                $cmd.CommandText = "SELECT $cols FROM $obj WHERE $where ORDER BY $kc OPTION (MAXDOP 1)"
+                $lector = $cmd.ExecuteReader([System.Data.CommandBehavior]::SequentialAccess)
+                $opciones = [System.Data.SqlClient.SqlBulkCopyOptions]::KeepIdentity -bor
+                            [System.Data.SqlClient.SqlBulkCopyOptions]::KeepNulls -bor
+                            [System.Data.SqlClient.SqlBulkCopyOptions]::UseInternalTransaction
+                $bc = [System.Data.SqlClient.SqlBulkCopy]::new($CadenaDestino, $opciones)
+                $bc.DestinationTableName = $obj
+                $bc.BatchSize = $Lote
+                $bc.BulkCopyTimeout = 0
+                $bc.EnableStreaming = $true
+                foreach ($c in $Item.Columnas) { [void]$bc.ColumnMappings.Add($c, $c) }
+                $bc.WriteToServer($lector)
+            }
+            finally {
+                if ($bc) { $bc.Close() }
+                if ($lector) { $lector.Dispose() }
+                $src.Dispose()
+            }
+        }
+        catch { $r.Error = $_.Exception.Message; Start-Sleep -Seconds (15 * $intento) }
+    }
+    [pscustomobject]$r
+}
+
+function Completar-Base([string]$db) {
+    $csO = Cs $Origen $db; $csD = Cs $Destino $db; $bd = Q $db
+    Titulo "FASE COMPLETAR: $db"
+    if (-not (Existe-BaseDestino $db)) { Escribir "La base $db no existe en el destino." 'Red'; return $true }
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+
+    $tablasO = Sql-Tabla $csO @"
+SELECT s.name AS esquema, t.name AS tabla, ISNULL(SUM(ps.used_page_count), 0) * 8 / 1024 AS mb
+FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
+LEFT JOIN sys.dm_db_partition_stats ps ON ps.object_id = t.object_id AND ps.index_id IN (0, 1)
+WHERE t.is_ms_shipped = 0 GROUP BY s.name, t.name
+"@
+    $lista = New-Object System.Collections.ArrayList
+    foreach ($d in $script:Diferidas) {
+        foreach ($t in $tablasO.Rows) { if ("$($t.esquema).$($t.tabla)" -ieq $d) { [void]$lista.Add($t) } }
+    }
+    if ($lista.Count -eq 0) { Escribir "$db no tiene tablas diferidas."; return $true }
+
+    # Simple durante el relleno, para que el log no crezca sin control; al final vuelve al modelo del origen
+    $recOrigen = [string](Sql-Valor $csOM "SELECT recovery_model_desc FROM sys.databases WHERE name = $(Lit $db)")
+    Sql-Ejecutar $csDM "ALTER DATABASE $bd SET RECOVERY SIMPLE"
+    $enterprise = [int](Sql-Valor $csDM "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)") -eq 3
+
+    $tareas = New-Object System.Collections.ArrayList
+    $info = New-Object System.Collections.ArrayList
+    $okTablas = New-Object 'System.Collections.Generic.List[string]'
+    $malTablas = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($t in $lista) {
+        $k = "$($t.esquema).$($t.tabla)"; $obj = (Q $t.esquema) + '.' + (Q $t.tabla); $mb = [int64]$t.mb
+        $columnas = @((Sql-Tabla $csD "SELECT c.name FROM sys.columns c WHERE c.object_id = OBJECT_ID($(Lit $obj)) AND c.is_computed = 0 AND c.system_type_id <> 189 AND ISNULL(c.generated_always_type, 0) = 0 ORDER BY c.column_id").Rows | ForEach-Object { [string]$_.name })
+        $key = Sql-Tabla $csO @"
+SELECT c.name AS col, ty.name AS tipo, c.is_nullable
+FROM sys.indexes i
+JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal = 1
+JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+WHERE i.object_id = OBJECT_ID($(Lit $obj)) AND i.index_id = 1
+"@
+        if ($key.Rows.Count -eq 0 -or @('tinyint','smallint','int','bigint','numeric','decimal') -notcontains [string]$key.Rows[0].tipo) {
+            Escribir "ERROR: $k no tiene una clave clusterizada numerica; no se puede completar por rangos con la app en uso." 'Red'
+            [void]$malTablas.Add($k); continue
+        }
+        $col = [string]$key.Rows[0].col
+
+        # Filas nuevas de la app: tienen identity mayor que el ultimo del origen
+        $id = Sql-Tabla $csO "SELECT c.name, CONVERT(varchar(60), CAST(IDENT_CURRENT($(Lit $obj)) AS decimal(38,0))) AS ultimo FROM sys.identity_columns c WHERE c.object_id = OBJECT_ID($(Lit $obj))"
+        $fa = ''
+        if ($id.Rows.Count -gt 0) {
+            $idCol = [string]$id.Rows[0].name; $idUlt = [string](Nz $id.Rows[0].ultimo)
+            if ($idUlt) {
+                $idD = [string](Sql-Valor $csD "SELECT CONVERT(varchar(60), CAST(IDENT_CURRENT($(Lit $obj)) AS decimal(38,0)))")
+                if (-not $idD -or [decimal]::Parse($idD, $inv) -lt [decimal]::Parse($idUlt, $inv)) {
+                    Sql-Ejecutar $csD "DBCC CHECKIDENT ($(Lit $obj), RESEED, $idUlt) WITH NO_INFOMSGS"
+                }
+                if ($idCol -ne $col) { $fa = " AND $(Q $idCol) <= $idUlt" }
+            }
+        }
+        $seguro = ($id.Rows.Count -gt 0) -or $AppDetenida
+        if (-not $seguro) { Escribir "AVISO: $k no tiene identity. Los rangos vacios se copian; los que tengan filas a medias quedan para cuando Bizagi este detenido (-AppDetenida)." 'Yellow' }
+
+        $mm = (Sql-Tabla $csO "SELECT CONVERT(varchar(60), CAST(MIN($(Q $col)) AS decimal(38,0))) AS mn, CONVERT(varchar(60), CAST(MAX($(Q $col)) AS decimal(38,0))) AS mx FROM $obj").Rows[0]
+        $rangos = New-Object System.Collections.ArrayList
+        if (-not ($mm.mn -is [DBNull])) {
+            $mn = [decimal]::Parse([string]$mm.mn, $inv); $mx = [decimal]::Parse([string]$mm.mx, $inv)
+            # Mismos cortes que la fase Datos, para reconocer los rangos que ya quedaron completos
+            $paso = [decimal]::Ceiling(($mx - $mn + 1) / $RangosPorTabla)
+            if ($paso -lt 1) { $paso = 1 }
+            for ($i = 0; $i -lt $RangosPorTabla; $i++) {
+                $lo = $mn + $i * $paso
+                if ($lo -gt $mx) { break }
+                $hi = [decimal]::Min($lo + $paso, $mx + 1)
+                [void]$rangos.Add(@{ Lo = $lo.ToString($inv); Hi = $hi.ToString($inv); EsNulo = $false })
+            }
+        }
+        if ([bool]$key.Rows[0].is_nullable) { [void]$rangos.Add(@{ Lo = ''; Hi = ''; EsNulo = $true }) }
+
+        $esc = [string](Sql-Valor $csO "SELECT lock_escalation_desc FROM sys.tables WHERE object_id = OBJECT_ID($(Lit $obj))")
+        if (-not $esc) { $esc = 'TABLE' }
+        Sql-Ejecutar $csD "ALTER TABLE $obj SET (LOCK_ESCALATION = DISABLE)"
+        try { Sql-Ejecutar $csD "EXEC sp_autostats $(Lit $obj), 'OFF'" } catch { }
+        [void]$info.Add([pscustomobject]@{ K = $k; Obj = $obj; Esc = $esc })
+        Escribir ("{0}: {1:N0} MB, se revisa en {2} rangos" -f $k, $mb, $rangos.Count)
+        $n = 0
+        foreach ($rg in $rangos) {
+            $n++
+            $item = [pscustomobject]@{ Esquema = [string]$t.esquema; Tabla = [string]$t.tabla; Columnas = $columnas; Col = $col; Lo = $rg.Lo; Hi = $rg.Hi; EsNulo = $rg.EsNulo; FiltroApp = $fa; Seguro = $seguro; Etiqueta = "$k (rango $n/$($rangos.Count))" }
+            [void]$tareas.Add(@($item, $csO, $csD, $BatchSize))
+        }
+    }
+
+    $inicio = Get-Date
+    $res = $null
+    try { $res = Invoke-EnParalelo -Bloque $BloqueCompletar -Tareas $tareas.ToArray() -Hilos $Paralelo -Titulo "Completando $db" }
+    finally {
+        foreach ($x in $info) {
+            try { Sql-Ejecutar $csD "ALTER TABLE $($x.Obj) SET (LOCK_ESCALATION = $($x.Esc))" }
+            catch { Escribir "AVISO: restaura a mano ALTER TABLE $($x.Obj) SET (LOCK_ESCALATION = $($x.Esc))" 'Yellow' }
+        }
+    }
+    Escribir ("Relleno de {0} terminado en {1:N1} horas." -f $db, ((Get-Date) - $inicio).TotalHours)
+
+    foreach ($x in $info) {
+        $fallos = @($res | Where-Object { -not $_.Ok -and $_.Etiqueta -like "$($x.K) (rango*" }).Count
+        if ($fallos -gt 0) { [void]$malTablas.Add($x.K); Escribir "$($x.K): $fallos rangos con error. Vuelve a ejecutar -Fase Completar (solo repite lo que falta)." 'Red' }
+        else { [void]$okTablas.Add($x.K); Escribir "$($x.K): todas las filas del origen estan en el destino." 'Green' }
+    }
+
+    if ($okTablas.Count -gt 0) {
+        $incl = { param($t) $okTablas.Contains($t) }.GetNewClosure()
+        if ($enterprise) { [void](Reconstruir-Indices $csO $csD $incl $db -EnLinea) }
+        else { Escribir 'La edicion no es Enterprise: los indices de estas tablas se reconstruyen fuera de horario con -Fase Finalizar (sin -Diferir).' 'Yellow' }
+        $inclR = { param($t, $ref) ($okTablas.Contains($t) -or $okTablas.Contains($ref)) -and -not ($malTablas.Contains($t) -or $malTablas.Contains($ref)) }.GetNewClosure()
+        [void](Reactivar-Restricciones $csO $csD $inclR $db -SinValidar)
+        foreach ($x in ($info | Where-Object { $okTablas.Contains($_.K) })) {
+            try { Sql-Ejecutar $csD "EXEC sp_autostats $(Lit $x.Obj), 'ON'"; Sql-Ejecutar $csD "UPDATE STATISTICS $($x.Obj)" }
+            catch { Escribir "AVISO estadisticas $($x.K): $($_.Exception.Message)" 'Yellow' }
+        }
+    }
+    if ($recOrigen -and $malTablas.Count -eq 0) { try { Sql-Ejecutar $csDM "ALTER DATABASE $bd SET RECOVERY $recOrigen" } catch { } }
+    if ($malTablas.Count -gt 0) { Escribir "$db : faltan $($malTablas -join ', ')." 'Red'; return $false }
+    Escribir "$db : tablas diferidas completas." 'Green'
+    return $true
+}
+
+function Fase-Completar {
+    if ($script:Diferidas.Count -eq 0) { throw 'Indica las tablas con -Diferir "dbo.Tabla1,dbo.Tabla2" (las mismas que en la fase Datos).' }
+    Verificar-Instancias
+    Cortar-Sesiones-Previas
+    $script:DatosOk = $true
+    foreach ($db in $Bases) { if (-not (Completar-Base $db)) { $script:DatosOk = $false } }
+    Escribir 'Cuando todo este completo: BACKUP FULL de la base en la 2017.' 'Yellow'
 }
 
 # ------------------------------------------------------------------------------
@@ -1148,6 +1440,7 @@ try {
         'Finalizar' { Fase-Finalizar }
         'Jobs'      { Fase-Jobs }
         'Validar'   { Fase-Validar }
+        'Completar' { Fase-Completar; if (-not $script:DatosOk) { throw 'Quedan rangos sin completar. Vuelve a ejecutar -Fase Completar.' } }
         'Todo' {
             Fase-Preparar
             Fase-Esquema
