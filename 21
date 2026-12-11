@@ -1,7 +1,7 @@
 powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Finalizar -Origen "lpc:." -Destino ".\MSSQLSERVER17" -Diferir "dbo.M_GD_Documentos,dbo.BAFILEUPLOG,dbo.ATTRIBCHARLOG"
 
 
-
+powershell -ExecutionPolicy Bypass -File .\Migrar_Todo_2022_a_2017.ps1 -Fase Finalizar -Origen "lpc:." -Destino ".\MSSQLSERVER17" -Diferir "dbo.M_GD_Documentos,dbo.BAFILEUPLOG,dbo.ATTRIBCHARLOG"
 SELECT name, state_desc, is_read_only, user_access_desc
 FROM sys.databases WHERE name = 'NOMBRE_BASE_ANTIGUA';
 
