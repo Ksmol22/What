@@ -1126,7 +1126,7 @@ WHERE i.object_id = OBJECT_ID($(Lit $obj)) AND i.index_id = 1
             for ($i = 0; $i -lt $RangosPorTabla; $i++) {
                 $lo = $mn + $i * $paso
                 if ($lo -gt $mx) { break }
-                $hi = [decimal]::Min($lo + $paso, $mx + 1)
+                $hi = $lo + $paso; if ($hi -gt ($mx + 1)) { $hi = $mx + 1 }
                 [void]$rangos.Add(@{ Lo = $lo.ToString($inv); Hi = $hi.ToString($inv); EsNulo = $false })
             }
         }
